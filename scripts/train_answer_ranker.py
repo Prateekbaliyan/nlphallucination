@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+import numpy as np
 from sklearn.linear_model import LogisticRegression
 from chc.metrics import exact_match
 from chc.v2.answer_ranker import candidates
@@ -35,13 +36,20 @@ def main():
     rows = [json.loads(line) for line in DATA.read_text().splitlines()]
     assert len(rows) == len({r["question_id"] for r in rows})
     groups = {s: [r for r in rows if r["split"] == s] for s in ("train", "validation", "test")}
-    x, y = [], []
+    # Compare candidates only within the same question.
+    differences = []
     for row in groups["train"]:
         pool, ref, _ = prepare(row)
-        for span, features in pool:
-            x.append(features)
-            y.append(exact_match(span, ref))
-    fits = [LogisticRegression(C=c, max_iter=1000).fit(x, y) for c in (.1, 1, 10)]
+        positives = [np.asarray(f) for span, f in pool if exact_match(span, ref)]
+        negatives = [np.asarray(f) for span, f in pool if not exact_match(span, ref)]
+        differences.extend(pos - neg for pos in positives for neg in negatives)
+    pairs = np.asarray(differences)
+    x = np.vstack([pairs, -pairs])
+    y = np.repeat([1, 0], len(pairs))
+    fits = [
+        LogisticRegression(C=c, fit_intercept=False, max_iter=1000).fit(x, y)
+        for c in (.01, .1, 1)
+    ]
     model = max(fits, key=lambda fit: evaluate(fit, groups["validation"])[0])
     MODEL.write_text(json.dumps({"C": model.C, "weights": model.coef_[0].tolist()}, indent=2) + "\n")
     for split, cohort in groups.items():
