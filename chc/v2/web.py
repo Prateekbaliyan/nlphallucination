@@ -199,11 +199,22 @@ class PropagationService:
                 )
                 from .propagation import factual_summary
 
+                from .answer_selection import select_answer
+
+                raw_answer = generation["trace"]["final_answer"] if generation["trace"] else None
+                answer = raw_answer
+                if data.get("answer_selection") == "ranked":
+                    from .answer_ranker import ranked_answer
+
+                    answer = ranked_answer(question, evidence, initial["trace"], generation["trace"])
+                elif data.get("evidence_answer_fallback") is True:
+                    answer = select_answer(question, evidence, raw_answer)
                 return {
                     "generation": generation,
+                    "raw_answer": raw_answer,
                     "judgments": js,
                     "correct": None,
-                    "answer": generation["trace"]["final_answer"] if generation["trace"] else None,
+                    "answer": answer,
                     "factual": factual_summary(js),
                 }
 
